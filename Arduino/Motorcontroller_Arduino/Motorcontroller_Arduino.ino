@@ -99,8 +99,12 @@ bool manage_command() {
 // Parameter: The steps the Lidar motor should make
 // Return : None
 void move_lidar_motor(int steps) {
-  Serial.print("Test Steps taken: ");
-  Serial.println(steps);
+  if(steps < 0) {
+    digitalWrite(Z_DIR_PIN, LOW);
+    steps = -steps;
+  } else {
+    digitalWrite(Z_DIR_PIN, HIGH);
+  }
   for (int i = 0; i < steps; i++) {
     digitalWrite(Z_STEP_PIN, HIGH);
     delayMicroseconds(500);

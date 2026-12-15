@@ -16,6 +16,7 @@ class MotorController:
             return response
         else:
             raise Exception("Serial connection is not open.")
+    
 
 
 

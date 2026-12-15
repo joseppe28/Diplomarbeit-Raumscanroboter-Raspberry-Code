@@ -6,8 +6,8 @@ import serial
 import time
 import asyncio
 import json
-from websockets.asyncio.server import serve
-import websocket.py as ws
+import struct
+import requests
 
 class LidarNode(Node):
 
@@ -15,11 +15,22 @@ class LidarNode(Node):
         super().__init__('lidar_node')
 
         self.cloud = {}
-        self.websocket_server = ws.WebSocketServer()
+        
+
+        # Connection to send data
+        self.pc_connection = LidarPcConnection(
+            "http://192.168.1.68/DA_Server/services/daten.php"
+        )
 
         self.current_motor_angle = 0.0 
-        self.ANGLE_PER_STEP = 1.8
-        self.STEPS_PER_SCAN = 100
+        self.previous_motor_angle = 0.0
+        # Important because the lidar cable cant be twisted more than 180 degrees, so he should turn aroudn before that
+        self.current_direction = 1 
+        self.switch_angle = 180
+        # Because MS1-3 are sintalled one STEP is a microstep of 1.8 degrees, so 1.8 / 16 = 0.1125 degrees per step
+        self.MICRO_STEPING = 16
+        self.ANGLE_PER_STEP = 1.8 / self.MICRO_STEPING
+        self.STEPS_PER_SCAN = 64
 
         self.ser = serial.Serial("/dev/ttyACM0", 115200, timeout=1)
 
@@ -36,7 +47,7 @@ class LidarNode(Node):
     # Parameter: self, the message received from the LIDAR
     # Return: None
     async def receive_data(self, msg):
-        self.get_logger().info(f"Received LIDAR data: {msg.ranges}")
+        #self.get_logger().info(f"Received LIDAR data: {msg.ranges}")
 
         # Convert LIDAR data to Cartesian coordinates
         converter = LidarDataConverter()
@@ -52,15 +63,28 @@ class LidarNode(Node):
         
         
 
-        self.get_logger().info(f"Converted to Cartesian: {self.cloud}")
+        #self.get_logger().info(f"Converted to Cartesian: {self.cloud}")
 
         self.scan_count += 1
         if self.scan_count >= 10:
-            self.current_motor_angle += (self.ANGLE_PER_STEP * self.STEPS_PER_SCAN) % 360
-            self.ser.write(b"L;" + str(self.current_motor_angle).encode() + b"\n")  
-            self.scan_count = 0
+            self.move_lidar()
+            self.pc_connection.send_cloud(self.cloud)
+        
+    def move_lidar(self):
+        self.previous_motor_angle = self.current_motor_angle
+        if self.current_motor_angle >= self.switch_angle or self.current_motor_angle <= -self.switch_angle:
+            # Moves Backwards: TODO later make that its own function in the arduino code
+            self.ser.write(b"L;" + str(-self.current_motor_angle).encode() + b"\n")
+            self.current_direction = -1 * self.current_direction
+            self.current_motor_angle = 0.0
+        else: 
+            self.get_logger().info(f"Moving LIDAR motor by: {self.current_direction}")
+            movement = (self.ANGLE_PER_STEP * self.STEPS_PER_SCAN) * self.current_direction
+            self.ser.write(b"L;" + str(movement).encode() + b"\n")  
+            self.current_motor_angle = (self.current_motor_angle + movement)
+        self.scan_count = 0
 
-            await self.websocket_server.send_data(self.websocket_server, self.cloud)
+        # await self.websocket_server.send_data(self.websocket_server, self.cloud)      
 
                     
 
@@ -105,7 +129,39 @@ class LidarDataConverter():
 
 
 
+
+class LidarPcConnection:
+
+    def __init__(self, server_url):
+        self.server_url = server_url
+
+
+    def send_cloud(self, cloud):
+        data = b""
+
+        for (x, y, z), accuracy in cloud.items():
+
+            data += struct.pack(
+                "<ffff",
+                float(x),
+                float(y),
+                float(z),
+                float(accuracy)
+            )
+
+        response = requests.post(
+            self.server_url,
+            data=data,
+            headers={
+                "Content-Type": "application/octet-stream"
+            }
+        )
+
+        return response.status_code
+
+
 def main():
+
     rclpy.init()
 
     node = LidarNode()
