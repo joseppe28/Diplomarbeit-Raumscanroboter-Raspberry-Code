@@ -8,6 +8,7 @@ import asyncio
 import json
 import struct
 import requests
+import numpy as np
 
 class LidarNode(Node):
 
@@ -27,7 +28,7 @@ class LidarNode(Node):
         # Important because the lidar cable cant be twisted more than 180 degrees, so he should turn aroudn before that
         self.current_direction = 1 
         self.switch_angle = 180
-        # Because MS1-3 are sintalled one STEP is a microstep of 1.8 degrees, so 1.8 / 16 = 0.1125 degrees per step
+        # Because MS1-3 are installed, one STEP is a microstep of 1.8 degrees, so 1.8 / 16 = 0.1125 degrees per step
         self.MICRO_STEPING = 16
         self.ANGLE_PER_STEP = 1.8 / self.MICRO_STEPING
         self.STEPS_PER_SCAN = 64
@@ -82,9 +83,49 @@ class LidarNode(Node):
             movement = (self.ANGLE_PER_STEP * self.STEPS_PER_SCAN) * self.current_direction
             self.ser.write(b"L;" + str(movement).encode() + b"\n")  
             self.current_motor_angle = (self.current_motor_angle + movement)
-        self.scan_count = 0
+        self.scan_count = 0      
 
-        # await self.websocket_server.send_data(self.websocket_server, self.cloud)      
+    def find_next_destination(self) -> tuple: 
+        for cords, a in self.cloud: 
+            cord2d = np.array(cords[-1])
+            for dir in range(360):
+                rad = dir * (math.pi / 180)
+                einheitsvektor = np.array((
+                    math.cos(rad),
+                    math.sin(rad)
+                ))
+
+                for dis in range(100): 
+                    cord = cord2d + (einheitsvektor * dis)
+                    if not self.is_there_a_point(np.array(cord), 5):
+                        return cord
+
+        return (0, 0)
+
+
+    # checks for x,y if there is a point / point nearby especially because of comma and slight errors
+    def is_there_a_point(self, cord, tol) -> bool: 
+
+        for cords, a in self.cloud: 
+            cord2d = np.array(cords[-1])
+            distanceVector = np.square(cord2d -cord)
+            
+            distance = math.sqrt(distanceVector[0] + distanceVector[1])
+
+            if(distance > tol):
+                return False
+
+        return True
+
+
+
+
+
+                
+
+
+                
+            
 
                     
 
